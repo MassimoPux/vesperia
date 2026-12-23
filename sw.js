@@ -1,6 +1,6 @@
 // Offline cache: the app works with no internet after the first visit.
-const CACHE = 'vesperia-v4';
-const FILES = ['./', './index.html', './app.js', './species.js', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
+const CACHE = 'vesperia-v5';
+const FILES = ['./', './index.html', './app.js', './species.js', './fonts/source-serif-4-latin-400-normal.woff2', './fonts/source-serif-4-latin-400-italic.woff2', './fonts/source-serif-4-latin-600-normal.woff2', './fonts/source-sans-3-latin-400-normal.woff2', './fonts/source-sans-3-latin-600-normal.woff2', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));

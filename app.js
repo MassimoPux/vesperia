@@ -2,9 +2,9 @@
 const $=s=>document.querySelector(s), SEED=window.VESPERIA;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const GROUPS={bat:'Bats',arthropod:'Arthropods',soft:'Worms and molluscs',plant:'Plants',other:'Fungi and microbes'};
-const STATUS={canon:'Canon',draft:'Draft',idea:'Idea'};
+const STATUS={canon:'Accepted',draft:'Provisional',idea:'Hypothetical'};
 const RANKS=['Species','Subspecies','Ecotype','Genus','Guild','Lineage','Founder group','Clade'];
-const TEXT=[['about','Overview'],['adaptations','Adaptations'],['behaviour','Behaviour'],['life','Life cycle'],['notes','Notes']];
+const TEXT=[['about','Description'],['adaptations','Adaptations'],['behaviour','Behaviour'],['life','Life history'],['notes','Remarks']];
 const FACTS=[['diet','Diet'],['habitat','Habitat'],['region','Region'],['size','Size']];
 const G=d=>`<svg viewBox="0 0 48 48" fill="currentColor" aria-hidden="true">${d}</svg>`;
 const ICON={
@@ -22,6 +22,7 @@ async function put(recs){ if(db) await tx('readwrite',s=>{recs.forEach(r=>s.put(
 function build(){
  all={}; SEED.entries.forEach(e=>all[e.id]=e);
  Object.values(edits).forEach(e=>{ if(e.deleted) delete all[e.id]; else all[e.id]=e; });
+ let ln=Math.max(0,...Object.values(edits).map(e=>e.no||0)); Object.values(edits).filter(e=>!SEEDNO[e.id]&&!e.no&&!e.deleted).sort((x,y)=>x.edited-y.edited).forEach(e=>e.no=++ln);
  kids={}; let max=SEED.timelineEnd;
  for(const e of Object.values(all)){
   if(e.id!=='life'&&!all[e.parent]) e._p='life'; else e._p=e.parent;
@@ -33,22 +34,27 @@ function build(){
 }
 const col=e=>`--c:var(--${GROUPS[e.group]?e.group:'other'})`;
 const known=e=>typeof e.from==='number';
-const yr=t=>t===0?'Seeding':t<1?Math.round(t*1e6).toLocaleString('en-AU')+' yr':(+t.toFixed(3))+' My';
+const yr=t=>t===0?'Seeding':t<1?Math.round(t*1e6).toLocaleString('en-AU')+' yr':(+t.toFixed(3))+' Myr';
 const when=e=>known(e)?(e.from===0?'Seeding':(e.approx?'about ':'')+yr(e.from)):'Not dated yet';
 const isClade=e=>e.rank==='Clade';
 const line=e=>{const a=[];let p=all[e._p],n=0;while(p&&n++<99){a.unshift(p);p=all[p._p]}return a};
 const under=(id,acc=new Set())=>{for(const k of kids[id]||[]) if(!acc.has(k.id)){acc.add(k.id);under(k.id,acc)}return acc};
+// Printed convention: genus and species names are italic, higher groups are not.
+const GENERA=['Musa','Salix','Populus'];
+const sci=e=>{if(!e.sci)return'';const it=['Species','Subspecies','Ecotype','Genus'].includes(e.rank)||GENERA.includes(e.sci);return it?`<i class="sci">${esc(e.sci)}</i>`:`<span class="sci">${esc(e.sci)}</span>`};
+const SEEDNO=Object.fromEntries(SEED.entries.map((e,i)=>[e.id,'VES-'+String(i+1).padStart(4,'0')]));
+const recNo=e=>SEEDNO[e.id]||'VES-L'+String(e.no||0).padStart(3,'0');
 const img=(e,c)=>e.image?`<img class="${c}" src="${esc(e.image)}" alt="${esc(e.name)}">`:`<div class="${c==='hero'?'plate':c}" style="${col(e)}">${ICON[e.group]||ICON.other}</div>`;
-const link=e=>`<a href="#/s/${encodeURIComponent(e.id)}" style="${col(e)}">${esc(e.name)}</a>`;
+const link=e=>`<a href="#/s/${encodeURIComponent(e.id)}"><span>${esc(e.name)}</span><span class="dim">${esc(e.rank)}</span></a>`;
 let tt;const toast=m=>{const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),2600)};
 const setHead=(t,l='',r='')=>$('#head').innerHTML=l+`<h1>${esc(t)}</h1>`+r;
-const PLUS='<button data-go="#/new" aria-label="Add a species">+ Add</button>', BACK='<button data-back aria-label="Back">‹ Back</button>';
+const PLUS='<button data-go="#/new" aria-label="Add a taxon">Add</button>', BACK='<button data-back aria-label="Back">‹ Back</button>';
 
 /* ---------- tree ---------- */
 let treeScroll=[0,0];
 const FOCUS=[['all','All life'],['myotis-lucifugus','Bats'],['arthropods','Arthropods'],['plants','Plants']];
 function treePage(){
- setHead('Tree of life','',PLUS);
+ setHead('Phylogeny of Vesperia','',PLUS);
  $('#main').innerHTML=`<div class="chips">${FOCUS.filter(f=>f[0]==='all'||all[f[0]]).map(f=>`<button data-focus="${f[0]}" class="${prefs.focus===f[0]?'on':''}">${f[1]}</button>`).join('')}<button data-zoom>Zoom ${prefs.zoom}×</button></div>
  <div id="scroller"><div id="tree"></div></div>
  <div id="scrub"><div><strong id="tnow"></strong><span id="tcount" class="dim"></span></div><input id="tr" type="range" min="0" max="${END}" step="${END/500}" value="${time}" aria-label="Time since seeding"></div>`;
@@ -72,11 +78,12 @@ function drawTree(){
  const H=44,TOP=30,IND=13,view=$('#scroller').clientWidth,W=Math.round(view*prefs.zoom),L=14+depthMax*IND,R=W-14;
  X=t=>L+(R-L)*t/END;
  const h=TOP+rows.length*H, y=i=>TOP+i*H+36; let s='',n='';
- const step=[.1,.25,.5,1,2,5,10,25,50,100].find(v=>(R-L)*v/END>=52)||END;
- let ax=`<span class="start" style="left:${L-4}px">Seeding</span>`;
- for(let t=step;t<=END+1e-9;t+=step){ if(X(t)-L<72) continue; ax+=`<span class="${END-t<1e-6?'end':''}" style="left:${X(t)+(END-t<1e-6?8:0)}px">${+t.toFixed(2)} My</span>`; }
+ const step=[.1,.25,.5,1,2,5,10,25,50,100].find(v=>(R-L)*v/END>=34)||END;
+ let ax=`<span class="start" style="left:${L-4}px">0</span>`;
+ for(let t=step;t<=END+1e-9;t+=step){  ax+=`<span class="${END-t<1e-6?'end':''}" style="left:${X(t)+(END-t<1e-6?8:0)}px">${+t.toFixed(2)}</span>`; }
+ for(let t=step;t<END-1e-9;t+=step*2) s+=`<rect x="${X(t)}" y="${TOP}" width="${X(Math.min(t+step,END))-X(t)}" height="${h-TOP}" fill="var(--tint)"/>`;
  for(let t=step;t<=END+1e-9;t+=step) s+=`<line x1="${X(t)}" x2="${X(t)}" y1="${TOP}" y2="${h}" stroke="var(--line)" stroke-width="1" opacity=".6"/>`;
- s+=`<line x1="${L}" x2="${L}" y1="${TOP}" y2="${h}" stroke="var(--glow)" stroke-width="1.5" stroke-dasharray="2 4"/>`;
+ s+=`<line x1="${L}" x2="${L}" y1="${TOP}" y2="${h}" stroke="var(--rule)" stroke-width="1"/>`;
  for(const r of rows){
   const e=r.e,c=`var(--${GROUPS[e.group]?e.group:'other'})`,Y=y(r.i);
   if(isClade(e)){
@@ -89,17 +96,17 @@ function drawTree(){
    continue;
   }
   const x0=X(Math.min(r.st,END)),x1=X(e.to!=null?e.to:END),dash=known(e)?'':'stroke-dasharray="5 4"',thin=e.status==='idea';
-  s+=`<g data-id="${esc(e.id)}"><path d="M${x0} ${Y}H${x1}" stroke="${c}" stroke-width="${thin?1.75:3}" ${dash} fill="none"/>`;
+  s+=`<g data-id="${esc(e.id)}"><path d="M${x0} ${Y}H${x1}" stroke="${c}" stroke-width="${thin?1.25:2.25}" ${dash} fill="none"/>`;
   if(e.to!=null) s+=`<path d="M${x1} ${Y-6}v12" stroke="${c}" stroke-width="3"/>`;
-  s+=`<circle cx="${x0}" cy="${Y}" r="4.5" fill="${thin||!known(e)?'var(--bg)':c}" stroke="${c}" stroke-width="2"/></g>`;
+  s+=`<circle cx="${x0}" cy="${Y}" r="3.5" fill="${thin||!known(e)?'var(--bg)':c}" stroke="${c}" stroke-width="1.75"/></g>`;
   for(const k of r.kids){ if(isClade(k.e)) continue; const kx=X(Math.min(k.st,END)); s+=`<g data-id="${esc(k.e.id)}"><path d="M${kx} ${Y}V${y(k.i)-4}" stroke="var(--${k.e.group||'other'})" stroke-width="1.5" ${known(k.e)?'':'stroke-dasharray="4 4"'} fill="none"/></g>`; }
-  const right=R-x0<175, lab=`<b>${e.rank==='Species'&&e.sci&&!e.name?`<i class="sci">${esc(e.sci)}</i>`:esc(e.name)}</b>`;
-  n+=`<a class="node${right?' r':''}" data-id="${esc(e.id)}" href="#/s/${encodeURIComponent(e.id)}" style="top:0;color:inherit;text-decoration:none;${right?`right:${W-R}px;left:${Math.max(L,R-230)}px`:`left:${x0+4}px;right:12px`}">${lab}</a>`;
+  const right=R-x0<175, lab=`<b>${esc(e.name)}</b>`;
+  const nm=right?'':sci(e);n+=`<a class="node${right?' r':''}" data-id="${esc(e.id)}" href="#/s/${encodeURIComponent(e.id)}" style="top:0;color:inherit;text-decoration:none;${right?`right:${W-R}px;left:${Math.max(L,R-230)}px`:`left:${x0+4}px;right:12px`}">${lab}${nm?' '+nm:''}</a>`;
  }
  let i=0; n=n.replace(/style="/g,()=>`style="transform:translateY(${TOP+H*i++}px);top:0;`);
  $('#tree').style.cssText=`width:${W}px`;
- $('#tree').innerHTML=`<div style="position:relative;height:${h}px"><svg width="${W}" height="${h}">${s}<line id="now" y1="${TOP}" y2="${h}" stroke="var(--glow)" stroke-width="2"/></svg><div id="axis">${ax}</div>${n}</div>
- <p class="key">Everything left of the seeding line is shared ancestry on Earth, not to scale. Dashed lines have no date yet. Thin lines are ideas. A bar across the end marks extinction. Tap a grey group name to fold it.</p>`;
+ $('#tree').innerHTML=`<div style="position:relative;height:${h}px"><svg width="${W}" height="${h}">${s}<line id="now" y1="${TOP}" y2="${h}" stroke="var(--glow)" stroke-width="1.5"/></svg><div id="axis" aria-label="Millions of years after seeding">${ax}</div>${n}</div>
+ <p class="key">Time-calibrated phylogeny, in millions of years (Myr) after seeding. Relationships left of the zero line are Earth ancestry and are not to scale. Dashed branches are undated; thin branches are hypothetical; a terminal bar marks extinction. Tap a clade name to collapse it.</p>`;
  shade();
 }
 function shade(){
@@ -107,38 +114,42 @@ function shade(){
  let alive=0,und=0; const f=prefs.focus!=='all'&&all[prefs.focus]?under(prefs.focus).add(prefs.focus):null; for(const e of Object.values(all)){ if(f&&!f.has(e.id)) continue; if(isClade(e)) continue; if(!known(e)) und++; else if(e.from<=time&&(e.to==null||e.to>time)) alive++; }
  document.querySelectorAll('#tree [data-id]').forEach(n=>{const e=all[n.dataset.id],off=known(e)?(e.from>time+1e-9||(e.to!=null&&e.to<=time)):time<1e-9; n.classList.toggle('off',off); if(n.tagName==='g') n.style.opacity=off?.22:1});
  $('#tnow').textContent=time<END/1000?'At seeding':yr(time)+' after seeding';
- $('#tcount').textContent=`${alive} living${und?`, ${und} undated`:''}`;
+ $('#tcount').textContent=`${alive} extant${und?`, ${und} undated`:''}`;
 }
 
 /* ---------- catalogue ---------- */
-let q='',gf='all',listTop=0;
+let q='',gf='all',listTop=0,sort='name',dir=1;
+const SORT={name:(x,y)=>x.name.localeCompare(y.name),from:(x,y)=>(known(x)?x.from:1e9)-(known(y)?y.from:1e9),status:(x,y)=>Object.keys(STATUS).indexOf(x.status)-Object.keys(STATUS).indexOf(y.status)};
 function listPage(){
- setHead('Catalogue','',PLUS);
- $('#main').innerHTML=`<div class="chips"><button data-gf="all" class="${gf==='all'?'on':''}">All</button>${Object.entries(GROUPS).map(([k,v])=>`<button data-gf="${k}" class="${gf===k?'on':''}">${v}</button>`).join('')}</div><div class="page" id="lp"><div class="wrap" style="padding-top:4px"><input class="search" id="q" type="search" placeholder="Search names, diet, habitat" value="${esc(q)}" aria-label="Search"><div id="items"></div></div></div>`;
+ setHead('Taxa','',PLUS);
+ $('#main').innerHTML=`<div class="chips"><button data-gf="all" class="${gf==='all'?'on':''}">All</button>${Object.entries(GROUPS).map(([k,v])=>`<button data-gf="${k}" class="${gf===k?'on':''}">${v}</button>`).join('')}</div><div class="page" id="lp"><div class="wrap" style="padding-top:14px"><input class="search" id="q" type="search" placeholder="Search name, record, diet, habitat" value="${esc(q)}" aria-label="Search"><div id="items"></div></div></div>`;
  $('#q').oninput=e=>{q=e.target.value;items()}; items(); const p=$('#lp');p.scrollTop=listTop;p.onscroll=()=>listTop=p.scrollTop;
 }
 function items(){
  const s=q.trim().toLowerCase();
- const r=Object.values(all).filter(e=>!isClade(e)&&(gf==='all'||e.group===gf)&&(!s||[e.name,e.sci,e.rank,e.diet,e.habitat,e.region,e.about,STATUS[e.status]].join(' ').toLowerCase().includes(s))).sort((a,b)=>a.name.localeCompare(b.name));
- $('#items').innerHTML=r.map(e=>`<a class="item" href="#/s/${encodeURIComponent(e.id)}">${img(e,'thumb')}<span><strong>${esc(e.name)}</strong><span class="dim small">${e.sci?`<i class="sci">${esc(e.sci)}</i>, `:''}${esc(when(e))}</span></span><span class="tag">${STATUS[e.status]||'Draft'}</span></a>`).join('')||'<p class="dim">Nothing matches. Try another word, or add it as a new species.</p>';
+ const r=Object.values(all).filter(e=>!isClade(e)&&(gf==='all'||e.group===gf)&&(!s||[recNo(e),e.name,e.sci,e.rank,e.diet,e.habitat,e.region,e.about,STATUS[e.status]].join(' ').toLowerCase().includes(s))).sort((x,y)=>dir*SORT[sort](x,y)||SORT.name(x,y));
+ const th=(k,l,c)=>`<th class="${c}" aria-sort="${sort===k?(dir>0?'ascending':'descending'):'none'}"><button data-sort="${k}">${l}${sort===k?(dir>0?' ↑':' ↓'):''}</button></th>`;
+ $('#items').innerHTML=`<p class="count dim small">${r.length} ${r.length===1?'record':'records'}</p>`+(r.length?`<table><thead><tr>${th('name','Taxon','')}${th('from','First, Myr','c2')}${th('status','Status','c3')}</tr></thead><tbody>${r.map(e=>`<tr data-row="${esc(e.id)}"><td><a href="#/s/${encodeURIComponent(e.id)}">${esc(e.name)}${sci(e)}</a></td><td>${known(e)?(e.approx?'c. ':'')+(+e.from.toFixed(3)):'<span class="dim">Undated</span>'}</td><td>${STATUS[e.status]||STATUS.draft}</td></tr>`).join('')}</tbody></table>`:'<p>No records match. Try another term, or add a new taxon.</p>');
 }
 
 /* ---------- species page ---------- */
 function speciesPage(id){
  const e=all[id]; if(!e){ setHead('Not found',BACK); $('#main').innerHTML='<div class="page"><div class="wrap"><p>This entry isn’t in the catalogue. It may have been deleted.</p><a class="btn" href="#/list">Open the catalogue</a></div></div>'; return; }
- setHead(e.name,BACK,`<button data-go="#/edit/${encodeURIComponent(id)}">Edit</button>`);
+ setHead(recNo(e),BACK,`<button data-go="#/edit/${encodeURIComponent(id)}">Edit</button>`);
  const eats=(e.eats||[]).map(i=>all[i]).filter(Boolean), eaten=Object.values(all).filter(o=>(o.eats||[]).includes(id)), ch=kids[id]||[], anc=line(e);
  const sib=(kids[e._p]||[]).filter(o=>o.id!==id&&!isClade(o));
- const P=t=>(t/END*100)+'%', a=known(e)?e.from:0, b=e.to??END;
- const bar=isClade(e)?'':known(e)?`<div class="span"><svg aria-hidden="true"><line x1="0" x2="100%" y1="10" y2="10" stroke="var(--line)" stroke-width="3"/><line x1="${P(a)}" x2="${P(b)}" y1="10" y2="10" stroke="var(--c)" stroke-width="8"/><text y="34" font-size="13" fill="var(--dim)">Seeding</text><text x="100%" y="34" text-anchor="end" font-size="13" fill="var(--dim)">${yr(END)}</text></svg></div>`:'';
- const facts=[...(isClade(e)?[]:[['Appeared',esc(when(e))],['Extinct',e.to!=null?esc(yr(e.to)):'No']]),['Rank',esc(e.rank)],...(e.status?[['Status',STATUS[e.status]]]:[]),...FACTS.filter(f=>e[f[0]]).map(f=>[f[1],esc(e[f[0]])]),...(e.extra||[]).map(x=>[esc(x[0]),esc(x[1])])];
+ const a=known(e)?e.from:0,b=e.to??END,st=[.1,.5,1,2,5,10,25,50,100].find(v=>END/v<=6)||END,ticks=[];for(let t=0;t<=END+1e-9;t+=st)ticks.push(t);
+ const P=t=>(t/END*100)+'%';
+ const bar=isClade(e)||!known(e)?'':`<figure class="span" style="margin-top:20px"><svg role="img" aria-label="Known from ${esc(yr(a))} to ${esc(yr(b))}"><line x1="0" x2="100%" y1="18" y2="18" stroke="var(--rule)"/>${ticks.map(t=>`<line x1="${P(t)}" x2="${P(t)}" y1="18" y2="24" stroke="var(--rule)"/><text x="${P(t)}" y="40" font-size="14" fill="var(--dim)" text-anchor="${t===0?'start':END-t<1e-6?'end':'middle'}">${+t.toFixed(2)}</text>`).join('')}<rect x="${P(a)}" width="${(b-a)/END*100}%" y="6" height="9" fill="var(--c)"/></svg><figcaption>Temporal range, Myr after seeding.</figcaption></figure>`;
+ const facts=[...(isClade(e)?[]:[['First appears',esc(when(e))],['Last appears',e.to!=null?esc(yr(e.to)):'Extant']]),...FACTS.filter(f=>e[f[0]]).map(f=>[f[1],esc(e[f[0]])]),...(e.extra||[]).map(x=>[esc(x[0]),esc(x[1])]),...(e.edited?[['Last edited',new Date(e.edited).toLocaleDateString('en-AU',{day:'numeric',month:'long',year:'numeric'})]]:[])];
  const sec=(t,l)=>l.length?`<section><h3>${t}</h3><div class="links">${l.map(link).join('')}</div></section>`:'';
- $('#main').innerHTML=`<div class="page"><article class="wrap" style="${col(e)}">${img(e,'hero')}<div class="title"><h2>${esc(e.name)}</h2>${e.sci?`<i class="sci">${esc(e.sci)}</i>`:''}</div>${bar}
- <dl>${facts.map(f=>`<div><dt>${f[0]}</dt><dd>${f[1]}</dd></div>`).join('')}</dl>
+ $('#main').innerHTML=`<div class="page"><article class="wrap" style="${col(e)}"><div class="rec"><span>${esc(e.rank)}${e.status?', '+STATUS[e.status].toLowerCase():''}</span><span>${recNo(e)}</span></div>
+ <div class="title"><h2>${esc(e.name)}</h2>${sci(e)}</div>
+ <figure>${img(e,'hero')}<figcaption>${e.image?`${esc(e.name)}.`:`${isClade(e)?'':'Not yet illustrated. '}Silhouette represents ${esc((GROUPS[e.group]||GROUPS.other).toLowerCase())}.`}</figcaption></figure>
+ ${facts.length?`<dl>${facts.map(f=>`<div><dt>${f[0]}</dt><dd>${f[1]}</dd></div>`).join('')}</dl>`:''}${bar}
  ${TEXT.filter(t=>e[t[0]]).map(t=>`<section><h3>${t[1]}</h3><p>${esc(e[t[0]])}</p></section>`).join('')}
- ${sec('Eats',eats)}${sec('Eaten by',eaten)}
- ${anc.length?`<section><h3>Ancestry</h3><div class="crumbs">${anc.map(x=>`<a href="#/s/${encodeURIComponent(x.id)}">${esc(x.name)}</a>`).join(' › ')} › ${esc(e.name)}</div></section>`:''}
- ${sec('Descendants',ch)}${isClade(e)?'':sec('Closest relatives',sib)}
+ ${anc.length?`<section><h3>Classification</h3><div class="class">${anc.map((x,i)=>`<a href="#/s/${encodeURIComponent(x.id)}" style="padding-left:${i*12}px">${esc(x.name)} ${sci(x)}</a>`).join('')}<span style="padding-left:${anc.length*12}px">${esc(e.name)}</span></div></section>`:''}
+ ${sec('Prey and food sources',eats)}${sec('Consumers',eaten)}${sec('Descendant lineages',ch)}${isClade(e)?'':sec('Related lineages',sib)}
  <section class="row"><button class="btn main" data-go="#/new/${encodeURIComponent(id)}">Add a descendant</button></section></article></div>`;
 }
 
@@ -147,7 +158,7 @@ let pic=null;
 function editPage(id,parent){
  const isNew=!id, p=all[parent]||null, e=isNew?{rank:'Species',status:'draft',parent:p?p.id:'myotis-lucifugus',group:p?p.group:'bat',from:null}:all[id];
  if(!e){speciesPage(id);return} pic=e.image||null;
- setHead(isNew?'New entry':'Edit '+e.name,'<button data-back>Cancel</button>','<button id="save">Save</button>');
+ setHead(isNew?'New taxon':'Edit '+e.name,'<button data-back>Cancel</button>','<button id="save">Save</button>');
  const bad=isNew?new Set():under(id), names=Object.values(all).filter(o=>o.id!==id).sort((a,b)=>a.name.localeCompare(b.name));
  const inp=(k,l,hint='',at='')=>`<label class="f">${l} <small>${hint}</small><input name="${k}" value="${esc(e[k]??'')}" ${at}></label>`;
  const sel=(k,l,o)=>`<label class="f">${l}<select name="${k}">${o.map(([v,t])=>`<option value="${esc(v)}" ${v===e[k]?'selected':''}>${esc(t)}</option>`).join('')}</select></label>`;
@@ -155,12 +166,12 @@ function editPage(id,parent){
  <div id="pic"></div>${inp('name','Common name')}${inp('sci','Scientific name','optional')}
  <div class="two">${sel('rank','Rank',RANKS.map(r=>[r,r]))}${sel('status','Status',Object.entries(STATUS))}</div>
  ${id==='life'?'':sel('parent','Evolved from',names.filter(o=>!bad.has(o.id)).map(o=>[o.id,o.name]))}${sel('group','Colour group',Object.entries(GROUPS))}
- <div class="two">${inp('from','Appeared','My after seeding','inputmode="decimal" placeholder="Not dated"')}${inp('to','Went extinct','My','inputmode="decimal" placeholder="Still living"')}</div>
- <p class="dim small" style="margin:6px 0 0">0.1 is 100,000 years after seeding.</p><label class="check"><input type="checkbox" name="approx" ${e.approx?'checked':''}>The date is approximate</label>
+ <div class="two">${inp('from','First appears','Myr','inputmode="decimal" placeholder="Not dated"')}${inp('to','Last appears','Myr','inputmode="decimal" placeholder="Still living"')}</div>
+ <p class="dim small" style="margin:6px 0 0">In millions of years after seeding: 0.1 is 100,000 years.</p><label class="check"><input type="checkbox" name="approx" ${e.approx?'checked':''}>The date is approximate</label>
  ${FACTS.map(f=>inp(f[0],f[1])).join('')}
  ${TEXT.map(t=>`<label class="f">${t[1]}<textarea name="${t[0]}">${esc(e[t[0]]||'')}</textarea></label>`).join('')}
  <label class="f">More facts <small>one per line, as Label: value</small><textarea name="extra" placeholder="Wingspan: 40 cm">${esc((e.extra||[]).map(x=>x.join(': ')).join('\n'))}</textarea></label>
- <label class="f">Eats<select id="eat"><option value="">Add something it eats</option>${names.filter(o=>!isClade(o)).map(o=>`<option value="${esc(o.id)}">${esc(o.name)}</option>`).join('')}</select></label><div class="links" id="eats" style="margin-top:10px"></div>
+ <label class="f">Eats<select id="eat"><option value="">Add something it eats</option>${names.filter(o=>!isClade(o)).map(o=>`<option value="${esc(o.id)}">${esc(o.name)}</option>`).join('')}</select></label><div class="eats" id="eats" style="margin-top:10px"></div>
  <p class="err" id="err" role="alert"></p><div class="row"><button class="btn main" type="submit">Save</button>${isNew||id==='life'||id==='myotis-lucifugus'?'':'<button class="btn bad" type="button" id="del">Delete</button>'}</div></form></div>`;
  let eats=[...(e.eats||[])];
  const dEats=()=>$('#eats').innerHTML=eats.filter(i=>all[i]).map(i=>`<button type="button" class="btn" data-x="${esc(i)}" aria-label="Remove ${esc(all[i].name)}">${esc(all[i].name)} ✕</button>`).join('');
@@ -214,9 +225,10 @@ function route(){
  ({list:listPage,backup:backupPage,s:()=>speciesPage(h[1]),edit:()=>editPage(h[1]),new:()=>editPage(null,h[1])}[h[0]]||treePage)();
 }
 addEventListener('hashchange',()=>{hops++;route()});
-document.addEventListener('click',v=>{const t=v.target.closest('[data-go],[data-back],[data-focus],[data-zoom],[data-gf],[data-fold]');if(!t)return;const d=t.dataset;
+document.addEventListener('click',v=>{const t=v.target.closest('[data-go],[data-back],[data-focus],[data-zoom],[data-gf],[data-fold],[data-sort],[data-row]');if(!t)return;const d=t.dataset;
  if('go'in d) location.hash=d.go; else if('back'in d) hops?history.back():location.hash='#/tree';
  else if('focus'in d){prefs.focus=d.focus;treeScroll=[0,0];savePrefs();treePage()} else if('zoom'in d){prefs.zoom={1:2,2:4,4:1}[prefs.zoom]||1;savePrefs();treePage()}
+ else if('sort'in d){dir=sort===d.sort?-dir:1;sort=d.sort;items()} else if('row'in d){if(!v.target.closest('a'))location.hash='#/s/'+encodeURIComponent(d.row)}
  else if('gf'in d){gf=d.gf;listTop=0;listPage()} else if('fold'in d){prefs.closed[d.fold]=!prefs.closed[d.fold];savePrefs();const s=$('#scroller'),p=[s.scrollLeft,s.scrollTop];drawTree();s.scrollTo(...p)}});
 const savePrefs=()=>{try{localStorage.vesperia=JSON.stringify(prefs)}catch{}};
 let vw=innerWidth;addEventListener('resize',()=>{if(innerWidth!==vw){vw=innerWidth;if($('#scroller'))drawTree()}});
